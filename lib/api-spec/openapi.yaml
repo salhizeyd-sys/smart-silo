@@ -3,20 +3,31 @@ info:
   # Do not change the title, if the title changes, the import paths will be broken
   title: Api
   version: 0.1.0
-  description: API specification
+  description: Smart Grain Silo Monitoring API
 servers:
   - url: /api
     description: Base API path
 tags:
   - name: health
     description: Health operations
+  - name: data
+    description: Sensor readings ingestion and retrieval
+  - name: status
+    description: Current silo status and classification
+  - name: predict
+    description: Forecasts for next 24 hours
+  - name: ventilation
+    description: Ventilation recommendations
+  - name: alerts
+    description: Alerts and recommendations
+  - name: dashboard
+    description: Aggregated dashboard data
 paths:
   /healthz:
     get:
       operationId: healthCheck
       tags: [health]
       summary: Health check
-      description: Returns server health status
       responses:
         "200":
           description: Healthy
@@ -24,6 +35,132 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+
+  /data:
+    post:
+      operationId: ingestReading
+      tags: [data]
+      summary: Receive a sensor reading from ESP32
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SensorReadingInput"
+      responses:
+        "200":
+          description: Stored and analyzed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IngestResponse"
+    get:
+      operationId: listReadings
+      tags: [data]
+      summary: List historical sensor readings
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 5000
+            default: 200
+        - name: hours
+          in: query
+          required: false
+          description: Restrict to readings within the last N hours
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 720
+      responses:
+        "200":
+          description: List of readings
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/SensorReading"
+
+  /status:
+    get:
+      operationId: getStatus
+      tags: [status]
+      summary: Current grain status with classification probabilities
+      responses:
+        "200":
+          description: Current status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusResponse"
+
+  /predict:
+    get:
+      operationId: getPrediction
+      tags: [predict]
+      summary: 24-hour forecast for temperature, humidity, CO2, and grain moisture
+      responses:
+        "200":
+          description: Forecast
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PredictionResponse"
+
+  /ventilation:
+    get:
+      operationId: getVentilation
+      tags: [ventilation]
+      summary: Whether ventilation is recommended right now
+      responses:
+        "200":
+          description: Ventilation recommendation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VentilationResponse"
+
+  /alerts:
+    get:
+      operationId: listAlerts
+      tags: [alerts]
+      summary: List recent alerts and recommendations
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        "200":
+          description: Alerts
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Alert"
+
+  /dashboard/summary:
+    get:
+      operationId: getDashboardSummary
+      tags: [dashboard]
+      summary: Aggregated dashboard summary (latest values, status, ventilation, counts)
+      responses:
+        "200":
+          description: Summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DashboardSummary"
+
 components:
   schemas:
     HealthStatus:
@@ -31,6 +168,222 @@ components:
       properties:
         status:
           type: string
+      required: [status]
+
+    GrainStatus:
+      type: string
+      enum: [healthy, insect_activity, mold]
+      description: |
+        healthy = سليم,
+        insect_activity = نشاط حشري,
+        mold = عفن
+
+    SensorReadingInput:
+      type: object
+      required:
+        - temperature_inside
+        - humidity_inside
+        - co2
+        - grain_moisture
+        - temperature_outside
+        - humidity_outside
+      properties:
+        timestamp:
+          type: string
+          format: date-time
+          description: Optional, defaults to server time if omitted
+        temperature_inside:
+          type: number
+        humidity_inside:
+          type: number
+        co2:
+          type: number
+        grain_moisture:
+          type: number
+        temperature_outside:
+          type: number
+        humidity_outside:
+          type: number
+
+    SensorReading:
+      type: object
+      required:
+        - id
+        - timestamp
+        - temperature_inside
+        - humidity_inside
+        - co2
+        - grain_moisture
+        - temperature_outside
+        - humidity_outside
+      properties:
+        id:
+          type: integer
+        timestamp:
+          type: string
+          format: date-time
+        temperature_inside:
+          type: number
+        humidity_inside:
+          type: number
+        co2:
+          type: number
+        grain_moisture:
+          type: number
+        temperature_outside:
+          type: number
+        humidity_outside:
+          type: number
+
+    StatusProbabilities:
+      type: object
+      required: [healthy, insect_activity, mold]
+      properties:
+        healthy:
+          type: number
+        insect_activity:
+          type: number
+        mold:
+          type: number
+
+    StatusResponse:
+      type: object
       required:
         - status
+        - status_label_ar
+        - probabilities
+        - reading
+        - ventilation_recommended
+        - prediction_message
+      properties:
+        status:
+          $ref: "#/components/schemas/GrainStatus"
+        status_label_ar:
+          type: string
+        probabilities:
+          $ref: "#/components/schemas/StatusProbabilities"
+        reading:
+          $ref: "#/components/schemas/SensorReading"
+        ventilation_recommended:
+          type: boolean
+        prediction_message:
+          type: string
 
+    ForecastPoint:
+      type: object
+      required: [timestamp, temperature_inside, humidity_inside, co2, grain_moisture]
+      properties:
+        timestamp:
+          type: string
+          format: date-time
+        temperature_inside:
+          type: number
+        humidity_inside:
+          type: number
+        co2:
+          type: number
+        grain_moisture:
+          type: number
+
+    PredictionResponse:
+      type: object
+      required: [generated_at, horizon_hours, points, predicted_status, risk_message_ar]
+      properties:
+        generated_at:
+          type: string
+          format: date-time
+        horizon_hours:
+          type: integer
+        points:
+          type: array
+          items:
+            $ref: "#/components/schemas/ForecastPoint"
+        predicted_status:
+          $ref: "#/components/schemas/GrainStatus"
+        risk_message_ar:
+          type: string
+
+    VentilationResponse:
+      type: object
+      required: [recommended, reason_ar, temperature_inside, temperature_outside, humidity_inside, humidity_outside]
+      properties:
+        recommended:
+          type: boolean
+        reason_ar:
+          type: string
+        temperature_inside:
+          type: number
+        temperature_outside:
+          type: number
+        humidity_inside:
+          type: number
+        humidity_outside:
+          type: number
+
+    AlertSeverity:
+      type: string
+      enum: [info, warning, critical]
+
+    Alert:
+      type: object
+      required: [id, created_at, severity, status, title_ar, message_ar]
+      properties:
+        id:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+        severity:
+          $ref: "#/components/schemas/AlertSeverity"
+        status:
+          $ref: "#/components/schemas/GrainStatus"
+        title_ar:
+          type: string
+        message_ar:
+          type: string
+
+    IngestResponse:
+      type: object
+      required: [stored, status, status_label_ar, prediction, ventilation_recommended]
+      properties:
+        stored:
+          type: boolean
+        status:
+          $ref: "#/components/schemas/GrainStatus"
+        status_label_ar:
+          type: string
+        prediction:
+          type: string
+        ventilation_recommended:
+          type: boolean
+
+    DashboardSummary:
+      type: object
+      required: [latest, status, ventilation, totals, recent_alerts]
+      properties:
+        latest:
+          oneOf:
+            - $ref: "#/components/schemas/SensorReading"
+            - type: "null"
+        status:
+          $ref: "#/components/schemas/StatusResponse"
+        ventilation:
+          $ref: "#/components/schemas/VentilationResponse"
+        totals:
+          type: object
+          required: [readings_count, alerts_count, healthy_count, insect_count, mold_count]
+          properties:
+            readings_count:
+              type: integer
+            alerts_count:
+              type: integer
+            healthy_count:
+              type: integer
+            insect_count:
+              type: integer
+            mold_count:
+              type: integer
+        recent_alerts:
+          type: array
+          items:
+            $ref: "#/components/schemas/Alert"
