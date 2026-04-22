@@ -10,7 +10,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Thermometer, Droplets, Wind, Droplet, AlertTriangle, Wind as WindIcon, Activity } from "lucide-react";
+import { Thermometer, Droplets, Wind, Droplet, AlertTriangle, Wind as WindIcon, Activity, TrendingUp, TrendingDown, Minus, ShieldAlert, Info } from "lucide-react";
 import { format } from "date-fns";
 import { ar } from "date-fns/locale";
 import { 
@@ -24,6 +24,37 @@ import {
   ResponsiveContainer 
 } from "recharts";
 import { motion } from "framer-motion";
+
+function RiskScoreBadge({ score }: { score: number }) {
+  const tone =
+    score >= 70
+      ? "bg-red-100 text-red-800 border-red-200"
+      : score >= 40
+      ? "bg-amber-100 text-amber-800 border-amber-200"
+      : "bg-emerald-100 text-emerald-800 border-emerald-200";
+  return (
+    <Badge variant="outline" className={`text-base px-4 py-1.5 border ${tone}`}>
+      {score.toFixed(0)} / 100
+    </Badge>
+  );
+}
+
+function TrendRow({ label, value, unit }: { label: string; value: number; unit: string }) {
+  const Icon = value > 0.05 ? TrendingUp : value < -0.05 ? TrendingDown : Minus;
+  const color =
+    value > 0.05 ? "text-red-600" : value < -0.05 ? "text-emerald-600" : "text-muted-foreground";
+  const sign = value > 0 ? "+" : "";
+  return (
+    <div className="flex items-center justify-between text-sm">
+      <span className="text-muted-foreground">{label}</span>
+      <span className={`flex items-center gap-1.5 font-semibold ${color}`}>
+        <Icon className="w-4 h-4" />
+        <span dir="ltr">{sign}{value.toFixed(2)}</span>
+        <span className="text-xs text-muted-foreground font-normal">{unit}</span>
+      </span>
+    </div>
+  );
+}
 
 export default function Dashboard() {
   const { data: summary, isLoading: isLoadingSummary } = useGetDashboardSummary({
@@ -116,12 +147,21 @@ export default function Dashboard() {
               {ventilation.recommended && (
                 <div className="flex flex-col gap-1 items-start sm:items-end">
                   <span className="text-sm font-medium text-muted-foreground">توصية</span>
-                  <Badge variant="default" className="bg-blue-100 text-blue-800 hover:bg-blue-200 border-blue-200 text-base px-4 py-1.5 flex items-center gap-1.5">
+                  <Badge variant="default" className={`text-base px-4 py-1.5 flex items-center gap-1.5 border ${
+                    ventilation.urgency === "urgent"
+                      ? "bg-red-100 text-red-800 hover:bg-red-200 border-red-200"
+                      : "bg-blue-100 text-blue-800 hover:bg-blue-200 border-blue-200"
+                  }`}>
                     <WindIcon className="w-5 h-5" />
-                    ينصح بالتهوية
+                    {ventilation.urgency === "urgent" ? "تهوية فورية مطلوبة" : "ينصح بالتهوية"}
                   </Badge>
                 </div>
               )}
+
+              <div className="flex flex-col gap-1 items-start sm:items-end">
+                <span className="text-sm font-medium text-muted-foreground">درجة الخطر</span>
+                <RiskScoreBadge score={status.risk_score} />
+              </div>
             </div>
           </CardContent>
           
@@ -148,6 +188,88 @@ export default function Dashboard() {
           <AlertTitle className="text-primary font-semibold">تنبؤ النظام</AlertTitle>
           <AlertDescription className="text-primary/80">
             {status.prediction_message}
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {/* Reasons + Trends row */}
+      <motion.div
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.4, delay: 0.05 }}
+        className="grid grid-cols-1 lg:grid-cols-3 gap-4"
+      >
+        <Card className="lg:col-span-2">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <ShieldAlert className="w-5 h-5 text-primary" />
+              أسباب القرار
+            </CardTitle>
+            <CardDescription>
+              توضيح للعوامل التي أدّت إلى التصنيف ودرجة الخطر الحالية
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            {status.reasons && status.reasons.length > 0 ? (
+              <ul className="space-y-2">
+                {status.reasons.map((r: string, i: number) => (
+                  <li key={i} className="flex items-start gap-2 text-sm leading-relaxed">
+                    <Info className="w-4 h-4 mt-0.5 text-primary shrink-0" />
+                    <span className="text-foreground/90">{r}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-sm text-muted-foreground">لا توجد ملاحظات.</p>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Activity className="w-5 h-5 text-primary" />
+              اتجاهات (آخر {status.trends.window_hours.toFixed(0)} ساعة)
+            </CardTitle>
+            <CardDescription>معدّل التغيّر في القراءات الأساسية</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <TrendRow
+              label="الحرارة الداخلية"
+              value={status.trends.temperature_inside_per_hour}
+              unit="°م/ساعة"
+            />
+            <TrendRow
+              label="الرطوبة الداخلية"
+              value={status.trends.humidity_inside_per_hour}
+              unit="%/ساعة"
+            />
+            <TrendRow
+              label="ثاني أكسيد الكربون"
+              value={status.trends.co2_per_hour}
+              unit="ppm/ساعة"
+            />
+            <TrendRow
+              label="رطوبة الحبوب"
+              value={status.trends.grain_moisture_per_day}
+              unit="%/يوم"
+            />
+          </CardContent>
+        </Card>
+      </motion.div>
+
+      {ventilation.recommended && (
+        <Alert className={
+          ventilation.urgency === "urgent"
+            ? "bg-red-50 border-red-200"
+            : "bg-blue-50 border-blue-200"
+        }>
+          <WindIcon className={`h-4 w-4 ${ventilation.urgency === "urgent" ? "text-red-700" : "text-blue-700"}`} />
+          <AlertTitle className={ventilation.urgency === "urgent" ? "text-red-800" : "text-blue-800"}>
+            {ventilation.urgency === "urgent" ? "تهوية فورية مطلوبة" : "تهوية موصى بها"}
+          </AlertTitle>
+          <AlertDescription className={ventilation.urgency === "urgent" ? "text-red-900/80" : "text-blue-900/80"}>
+            {ventilation.reason_ar}
           </AlertDescription>
         </Alert>
       )}

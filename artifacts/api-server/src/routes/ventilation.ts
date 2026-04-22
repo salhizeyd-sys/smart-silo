@@ -1,7 +1,7 @@
 import { Router, type IRouter } from "express";
 import { db, readingsTable } from "@workspace/db";
 import { desc } from "drizzle-orm";
-import { ventilationDecision, readingToSnapshot } from "../lib/ml";
+import { classify, ventilationDecision, readingToSnapshot } from "../lib/ml";
 
 const router: IRouter = Router();
 
@@ -12,16 +12,14 @@ export async function buildVentilation() {
     .orderBy(desc(readingsTable.timestamp))
     .limit(1);
   if (!latest) return null;
+  const recent = await db
+    .select()
+    .from(readingsTable)
+    .orderBy(desc(readingsTable.timestamp))
+    .limit(48);
   const snap = readingToSnapshot(latest);
-  const v = ventilationDecision(snap);
-  return {
-    recommended: v.recommended,
-    reason_ar: v.reason_ar,
-    temperature_inside: snap.temperatureInside,
-    temperature_outside: snap.temperatureOutside,
-    humidity_inside: snap.humidityInside,
-    humidity_outside: snap.humidityOutside,
-  };
+  const cls = classify(snap, recent);
+  return ventilationDecision(snap, cls);
 }
 
 router.get("/ventilation", async (_req, res) => {

@@ -29,8 +29,16 @@ router.post("/data", async (req, res) => {
     temperatureOutside: body.temperature_outside,
     humidityOutside: body.humidity_outside,
   };
-  const { status } = classify(snapshot);
-  const vent = ventilationDecision(snapshot);
+
+  // Pull recent history first to give the classifier trend context.
+  const recentReadings = await db
+    .select()
+    .from(readingsTable)
+    .orderBy(desc(readingsTable.timestamp))
+    .limit(48);
+
+  const cls = classify(snapshot, recentReadings);
+  const vent = ventilationDecision(snapshot, cls);
   const ts = body.timestamp ? new Date(body.timestamp) : new Date();
 
   const [inserted] = await db
@@ -43,12 +51,13 @@ router.post("/data", async (req, res) => {
       grainMoisture: snapshot.grainMoisture,
       temperatureOutside: snapshot.temperatureOutside,
       humidityOutside: snapshot.humidityOutside,
-      status,
+      status: cls.status,
     })
     .returning();
 
-  // If status is non-healthy, log an alert (debounced: skip if last alert <10 min same status)
-  if (status !== "healthy") {
+  // Debounced alert: only insert if the last alert (within 10 min) was a
+  // different status, OR the risk has crossed into a higher severity tier.
+  if (cls.status !== "healthy") {
     const tenMinAgo = new Date(Date.now() - 10 * 60 * 1000);
     const recent = await db
       .select()
@@ -56,33 +65,37 @@ router.post("/data", async (req, res) => {
       .where(gte(alertsTable.createdAt, tenMinAgo))
       .orderBy(desc(alertsTable.createdAt))
       .limit(1);
-    if (recent.length === 0 || recent[0]!.status !== status) {
-      const severity = status === "mold" ? "critical" : "warning";
+    if (recent.length === 0 || recent[0]!.status !== cls.status) {
+      const severity =
+        cls.status === "mold" || cls.risk_score >= 75 ? "critical" : "warning";
       const titleAr =
-        status === "mold" ? "تنبيه: احتمال حدوث عفن" : "تنبيه: نشاط حشري محتمل";
+        cls.status === "mold"
+          ? "تنبيه: احتمال حدوث عفن"
+          : "تنبيه: نشاط حشري محتمل";
+      const messageAr = `${riskMessageAr(cls.status)} (درجة الخطر: ${cls.risk_score.toFixed(0)}/100)`;
       await db.insert(alertsTable).values({
         severity,
-        status,
+        status: cls.status,
         titleAr,
-        messageAr: riskMessageAr(status),
+        messageAr,
       });
     }
   }
 
-  // Build a lightweight prediction message
-  const recentReadings = await db
-    .select()
-    .from(readingsTable)
-    .orderBy(desc(readingsTable.timestamp))
-    .limit(48);
-  const { predictedStatus } = forecast(recentReadings, 24);
+  const { predictedStatus } = forecast(
+    [...recentReadings, inserted!].filter(Boolean),
+    24,
+  );
 
   res.json({
     stored: true,
-    status,
-    status_label_ar: STATUS_LABEL_AR[status],
+    status: cls.status,
+    status_label_ar: STATUS_LABEL_AR[cls.status],
     prediction: riskMessageAr(predictedStatus),
     ventilation_recommended: vent.recommended,
+    ventilation_urgency: vent.urgency,
+    risk_score: cls.risk_score,
+    reasons: cls.reasons,
     reading: inserted ? serializeReading(inserted) : null,
   });
 });
@@ -104,12 +117,10 @@ router.get("/data", async (req, res) => {
     : baseQuery;
 
   const rows = await filtered.orderBy(desc(readingsTable.timestamp)).limit(limit);
-  // Return ascending so charts naturally render left -> right (oldest -> newest)
   const ascending = rows.slice().reverse();
   res.json(ascending.map(serializeReading));
 });
 
-// Lightweight count helpers used by the dashboard summary route.
 export async function getCounts() {
   const [r] = await db.select({ c: sql<number>`count(*)::int` }).from(readingsTable);
   const [a] = await db.select({ c: sql<number>`count(*)::int` }).from(alertsTable);

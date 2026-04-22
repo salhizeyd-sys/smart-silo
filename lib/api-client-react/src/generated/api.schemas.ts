@@ -51,6 +51,14 @@ export interface StatusProbabilities {
   mold: number;
 }
 
+export interface Trends {
+  temperature_inside_per_hour: number;
+  humidity_inside_per_hour: number;
+  co2_per_hour: number;
+  grain_moisture_per_day: number;
+  window_hours: number;
+}
+
 export interface StatusResponse {
   status: GrainStatus;
   status_label_ar: string;
@@ -58,6 +66,10 @@ export interface StatusResponse {
   reading: SensorReading;
   ventilation_recommended: boolean;
   prediction_message: string;
+  /** Unified 0-100 risk score */
+  risk_score: number;
+  reasons: string[];
+  trends: Trends;
 }
 
 export interface ForecastPoint {
@@ -76,9 +88,20 @@ export interface PredictionResponse {
   risk_message_ar: string;
 }
 
+export type VentilationUrgency =
+  (typeof VentilationUrgency)[keyof typeof VentilationUrgency];
+
+export const VentilationUrgency = {
+  none: "none",
+  recommended: "recommended",
+  urgent: "urgent",
+} as const;
+
 export interface VentilationResponse {
   recommended: boolean;
+  urgency: VentilationUrgency;
   reason_ar: string;
+  linked_status: GrainStatus;
   temperature_inside: number;
   temperature_outside: number;
   humidity_inside: number;
@@ -108,6 +131,9 @@ export interface IngestResponse {
   status_label_ar: string;
   prediction: string;
   ventilation_recommended: boolean;
+  ventilation_urgency: VentilationUrgency;
+  risk_score: number;
+  reasons: string[];
 }
 
 export type DashboardSummaryTotals = {

@@ -22,14 +22,15 @@ export async function buildStatus() {
 
   if (!latest) return null;
 
-  const snap = readingToSnapshot(latest);
-  const cls = classify(snap);
-  const vent = ventilationDecision(snap);
   const recent = await db
     .select()
     .from(readingsTable)
     .orderBy(desc(readingsTable.timestamp))
     .limit(48);
+
+  const snap = readingToSnapshot(latest);
+  const cls = classify(snap, recent);
+  const vent = ventilationDecision(snap, cls);
   const { predictedStatus } = forecast(recent, 24);
 
   return {
@@ -39,6 +40,9 @@ export async function buildStatus() {
     reading: serializeReading(latest),
     ventilation_recommended: vent.recommended,
     prediction_message: riskMessageAr(predictedStatus),
+    risk_score: cls.risk_score,
+    reasons: cls.reasons,
+    trends: cls.trends,
   };
 }
 

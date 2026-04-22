@@ -8,6 +8,7 @@
 import type { GrainStatus } from "./grainStatus";
 import type { SensorReading } from "./sensorReading";
 import type { StatusProbabilities } from "./statusProbabilities";
+import type { Trends } from "./trends";
 
 export interface StatusResponse {
   status: GrainStatus;
@@ -16,4 +17,8 @@ export interface StatusResponse {
   reading: SensorReading;
   ventilation_recommended: boolean;
   prediction_message: string;
+  /** Unified 0-100 risk score */
+  risk_score: number;
+  reasons: string[];
+  trends: Trends;
 }

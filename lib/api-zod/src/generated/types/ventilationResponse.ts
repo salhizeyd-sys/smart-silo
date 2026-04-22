@@ -5,10 +5,14 @@
  * Smart Grain Silo Monitoring API
  * OpenAPI spec version: 0.1.0
  */
+import type { GrainStatus } from "./grainStatus";
+import type { VentilationUrgency } from "./ventilationUrgency";
 
 export interface VentilationResponse {
   recommended: boolean;
+  urgency: VentilationUrgency;
   reason_ar: string;
+  linked_status: GrainStatus;
   temperature_inside: number;
   temperature_outside: number;
   humidity_inside: number;

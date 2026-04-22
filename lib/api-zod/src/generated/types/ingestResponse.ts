@@ -6,6 +6,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { GrainStatus } from "./grainStatus";
+import type { VentilationUrgency } from "./ventilationUrgency";
 
 export interface IngestResponse {
   stored: boolean;
@@ -13,4 +14,7 @@ export interface IngestResponse {
   status_label_ar: string;
   prediction: string;
   ventilation_recommended: boolean;
+  ventilation_urgency: VentilationUrgency;
+  risk_score: number;
+  reasons: string[];
 }

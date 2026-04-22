@@ -246,6 +246,26 @@ components:
         mold:
           type: number
 
+    Trends:
+      type: object
+      required:
+        - temperature_inside_per_hour
+        - humidity_inside_per_hour
+        - co2_per_hour
+        - grain_moisture_per_day
+        - window_hours
+      properties:
+        temperature_inside_per_hour:
+          type: number
+        humidity_inside_per_hour:
+          type: number
+        co2_per_hour:
+          type: number
+        grain_moisture_per_day:
+          type: number
+        window_hours:
+          type: number
+
     StatusResponse:
       type: object
       required:
@@ -255,6 +275,9 @@ components:
         - reading
         - ventilation_recommended
         - prediction_message
+        - risk_score
+        - reasons
+        - trends
       properties:
         status:
           $ref: "#/components/schemas/GrainStatus"
@@ -268,6 +291,15 @@ components:
           type: boolean
         prediction_message:
           type: string
+        risk_score:
+          type: number
+          description: Unified 0-100 risk score
+        reasons:
+          type: array
+          items:
+            type: string
+        trends:
+          $ref: "#/components/schemas/Trends"
 
     ForecastPoint:
       type: object
@@ -303,14 +335,30 @@ components:
         risk_message_ar:
           type: string
 
+    VentilationUrgency:
+      type: string
+      enum: [none, recommended, urgent]
+
     VentilationResponse:
       type: object
-      required: [recommended, reason_ar, temperature_inside, temperature_outside, humidity_inside, humidity_outside]
+      required:
+        - recommended
+        - urgency
+        - reason_ar
+        - linked_status
+        - temperature_inside
+        - temperature_outside
+        - humidity_inside
+        - humidity_outside
       properties:
         recommended:
           type: boolean
+        urgency:
+          $ref: "#/components/schemas/VentilationUrgency"
         reason_ar:
           type: string
+        linked_status:
+          $ref: "#/components/schemas/GrainStatus"
         temperature_inside:
           type: number
         temperature_outside:
@@ -344,7 +392,15 @@ components:
 
     IngestResponse:
       type: object
-      required: [stored, status, status_label_ar, prediction, ventilation_recommended]
+      required:
+        - stored
+        - status
+        - status_label_ar
+        - prediction
+        - ventilation_recommended
+        - ventilation_urgency
+        - risk_score
+        - reasons
       properties:
         stored:
           type: boolean
@@ -356,6 +412,14 @@ components:
           type: string
         ventilation_recommended:
           type: boolean
+        ventilation_urgency:
+          $ref: "#/components/schemas/VentilationUrgency"
+        risk_score:
+          type: number
+        reasons:
+          type: array
+          items:
+            type: string
 
     DashboardSummary:
       type: object

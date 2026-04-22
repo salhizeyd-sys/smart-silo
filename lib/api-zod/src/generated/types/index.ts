@@ -21,4 +21,6 @@ export * from "./sensorReading";
 export * from "./sensorReadingInput";
 export * from "./statusProbabilities";
 export * from "./statusResponse";
+export * from "./trends";
 export * from "./ventilationResponse";
+export * from "./ventilationUrgency";

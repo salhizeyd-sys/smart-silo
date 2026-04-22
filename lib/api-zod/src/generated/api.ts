@@ -38,6 +38,9 @@ export const IngestReadingResponse = zod.object({
   status_label_ar: zod.string(),
   prediction: zod.string(),
   ventilation_recommended: zod.boolean(),
+  ventilation_urgency: zod.enum(["none", "recommended", "urgent"]),
+  risk_score: zod.number(),
+  reasons: zod.array(zod.string()),
 });
 
 /**
@@ -99,6 +102,15 @@ export const GetStatusResponse = zod.object({
   }),
   ventilation_recommended: zod.boolean(),
   prediction_message: zod.string(),
+  risk_score: zod.number().describe("Unified 0-100 risk score"),
+  reasons: zod.array(zod.string()),
+  trends: zod.object({
+    temperature_inside_per_hour: zod.number(),
+    humidity_inside_per_hour: zod.number(),
+    co2_per_hour: zod.number(),
+    grain_moisture_per_day: zod.number(),
+    window_hours: zod.number(),
+  }),
 });
 
 /**
@@ -127,7 +139,11 @@ export const GetPredictionResponse = zod.object({
  */
 export const GetVentilationResponse = zod.object({
   recommended: zod.boolean(),
+  urgency: zod.enum(["none", "recommended", "urgent"]),
   reason_ar: zod.string(),
+  linked_status: zod
+    .enum(["healthy", "insect_activity", "mold"])
+    .describe("healthy = سليم,\ninsect_activity = نشاط حشري,\nmold = عفن\n"),
   temperature_inside: zod.number(),
   temperature_outside: zod.number(),
   humidity_inside: zod.number(),
@@ -199,10 +215,23 @@ export const GetDashboardSummaryResponse = zod.object({
     }),
     ventilation_recommended: zod.boolean(),
     prediction_message: zod.string(),
+    risk_score: zod.number().describe("Unified 0-100 risk score"),
+    reasons: zod.array(zod.string()),
+    trends: zod.object({
+      temperature_inside_per_hour: zod.number(),
+      humidity_inside_per_hour: zod.number(),
+      co2_per_hour: zod.number(),
+      grain_moisture_per_day: zod.number(),
+      window_hours: zod.number(),
+    }),
   }),
   ventilation: zod.object({
     recommended: zod.boolean(),
+    urgency: zod.enum(["none", "recommended", "urgent"]),
     reason_ar: zod.string(),
+    linked_status: zod
+      .enum(["healthy", "insect_activity", "mold"])
+      .describe("healthy = سليم,\ninsect_activity = نشاط حشري,\nmold = عفن\n"),
     temperature_inside: zod.number(),
     temperature_outside: zod.number(),
     humidity_inside: zod.number(),
