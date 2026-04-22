@@ -39,6 +39,15 @@ const unsigned long SEND_INTERVAL_MS = 30000;  // كل 30 ثانية
 const int SCENARIO = 3;  // 0/1/2/3 (انظر الأعلى)
 // =================================================
 
+// متغيرات القراءة الحالية (متغيرات عامة بدلاً من struct لتجنّب
+// مشكلة auto-prototypes في Arduino IDE).
+float g_temperature_inside  = 0;
+float g_humidity_inside     = 0;
+float g_co2                 = 0;
+float g_grain_moisture      = 0;
+float g_temperature_outside = 0;
+float g_humidity_outside    = 0;
+
 unsigned long lastSendMs = 0;
 int cycleCounter = 0;
 
@@ -46,51 +55,46 @@ float randf(float minVal, float maxVal) {
   return minVal + ((float)random(0, 10001) / 10000.0f) * (maxVal - minVal);
 }
 
-struct Reading {
-  float temperature_inside;
-  float humidity_inside;
-  float co2;
-  float grain_moisture;
-  float temperature_outside;
-  float humidity_outside;
-};
-
-Reading generateReading(int scenario) {
-  Reading r;
-
+void generateReading(int scenario) {
   // قيم خارجية واقعية (طقس عام)
-  r.temperature_outside = randf(12.0, 22.0);
-  r.humidity_outside    = randf(35.0, 55.0);
+  g_temperature_outside = randf(12.0, 22.0);
+  g_humidity_outside    = randf(35.0, 55.0);
 
-  switch (scenario) {
+  int s = scenario;
+  if (s == 3) {
+    // دوران تلقائي: كل 4 قراءات يتغيّر المشهد
+    s = (cycleCounter / 4) % 3;
+  }
+
+  switch (s) {
     case 0: // سليمة
-      r.temperature_inside = randf(20.0, 25.0);
-      r.humidity_inside    = randf(45.0, 60.0);
-      r.co2                = randf(400.0, 600.0);
-      r.grain_moisture     = randf(11.0, 12.5);
+      g_temperature_inside = randf(20.0, 25.0);
+      g_humidity_inside    = randf(45.0, 60.0);
+      g_co2                = randf(400.0, 600.0);
+      g_grain_moisture     = randf(11.0, 12.5);
       break;
 
     case 1: // نشاط حشري: CO2 وحرارة مرتفعة
-      r.temperature_inside = randf(26.0, 30.0);
-      r.humidity_inside    = randf(55.0, 65.0);
-      r.co2                = randf(800.0, 1100.0);
-      r.grain_moisture     = randf(11.5, 13.0);
+      g_temperature_inside = randf(26.0, 30.0);
+      g_humidity_inside    = randf(55.0, 65.0);
+      g_co2                = randf(800.0, 1100.0);
+      g_grain_moisture     = randf(11.5, 13.0);
       break;
 
     case 2: // عفن: رطوبة ورطوبة حبوب مرتفعة + CO2
-      r.temperature_inside = randf(23.0, 27.0);
-      r.humidity_inside    = randf(72.0, 85.0);
-      r.co2                = randf(700.0, 1000.0);
-      r.grain_moisture     = randf(14.5, 17.0);
+      g_temperature_inside = randf(23.0, 27.0);
+      g_humidity_inside    = randf(72.0, 85.0);
+      g_co2                = randf(700.0, 1000.0);
+      g_grain_moisture     = randf(14.5, 17.0);
       break;
 
-    default: // 3: دوران تلقائي
-    {
-      int phase = (cycleCounter / 4) % 3; // كل 4 قراءات يتغير المشهد
-      return generateReading(phase);
-    }
+    default:
+      g_temperature_inside = randf(20.0, 25.0);
+      g_humidity_inside    = randf(45.0, 60.0);
+      g_co2                = randf(400.0, 600.0);
+      g_grain_moisture     = randf(11.0, 12.5);
+      break;
   }
-  return r;
 }
 
 void connectWiFi() {
@@ -113,7 +117,7 @@ void connectWiFi() {
   }
 }
 
-void sendReading(const Reading& r) {
+void sendReading() {
   if (WiFi.status() != WL_CONNECTED) {
     Serial.println("لا يوجد اتصال WiFi، إعادة المحاولة...");
     connectWiFi();
@@ -121,12 +125,12 @@ void sendReading(const Reading& r) {
   }
 
   StaticJsonDocument<384> doc;
-  doc["temperature_inside"]  = r.temperature_inside;
-  doc["humidity_inside"]     = r.humidity_inside;
-  doc["co2"]                 = r.co2;
-  doc["grain_moisture"]      = r.grain_moisture;
-  doc["temperature_outside"] = r.temperature_outside;
-  doc["humidity_outside"]    = r.humidity_outside;
+  doc["temperature_inside"]  = g_temperature_inside;
+  doc["humidity_inside"]     = g_humidity_inside;
+  doc["co2"]                 = g_co2;
+  doc["grain_moisture"]      = g_grain_moisture;
+  doc["temperature_outside"] = g_temperature_outside;
+  doc["humidity_outside"]    = g_humidity_outside;
 
   String body;
   serializeJson(doc, body);
@@ -147,18 +151,22 @@ void sendReading(const Reading& r) {
     Serial.println("رد الخادم:");
     Serial.println(resp);
 
-    StaticJsonDocument<512> respDoc;
+    StaticJsonDocument<1024> respDoc;
     DeserializationError err = deserializeJson(respDoc, resp);
     if (!err) {
       const char* status   = respDoc["status"]            | "?";
       const char* labelAr  = respDoc["status_label_ar"]   | "?";
       const char* predict  = respDoc["prediction"]        | "?";
       bool ventilation     = respDoc["ventilation_recommended"] | false;
+      const char* urgency  = respDoc["ventilation_urgency"] | "none";
+      float risk           = respDoc["risk_score"]        | 0.0f;
 
       Serial.println(">> ملخص:");
       Serial.printf("   الحالة     : %s (%s)\n", status, labelAr);
+      Serial.printf("   درجة الخطر : %.0f / 100\n", risk);
       Serial.printf("   التنبؤ     : %s\n", predict);
-      Serial.printf("   تهوية موصى : %s\n", ventilation ? "نعم" : "لا");
+      Serial.printf("   التهوية    : %s (%s)\n",
+                    ventilation ? "نعم" : "لا", urgency);
 
       // هنا يمكنك تشغيل/إيقاف مروحة التهوية مثلاً:
       // digitalWrite(FAN_PIN, ventilation ? HIGH : LOW);
@@ -181,8 +189,8 @@ void loop() {
   unsigned long now = millis();
   if (lastSendMs == 0 || now - lastSendMs >= SEND_INTERVAL_MS) {
     lastSendMs = now;
-    Reading r = generateReading(SCENARIO);
-    sendReading(r);
+    generateReading(SCENARIO);
+    sendReading();
     cycleCounter++;
   }
   delay(100);
