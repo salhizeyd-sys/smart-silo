@@ -33,7 +33,7 @@ const char* WIFI_SSID     = "YOUR_WIFI_SSID";
 const char* WIFI_PASSWORD = "YOUR_WIFI_PASSWORD";
 
 // رابط الـ API: ضع هنا رابط موقعك المنشور + /api/data
-const char* SERVER_URL    = "https://your-app-name.replit.app/api/data";
+const char* SERVER_URL    = "https://db65208c-145c-495c-aee8-50cbe4bdc1e0-00-zbsms1fibu3z.janeway.replit.dev/api/data";
 
 const unsigned long SEND_INTERVAL_MS = 30000;  // كل 30 ثانية
 const int SCENARIO = 3;  // 0/1/2/3 (انظر الأعلى)
