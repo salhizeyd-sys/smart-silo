@@ -1,31 +1,30 @@
 /*
- * الصومعة الذكية - كود ESP32 الحقيقي (مع حساس MG811)
+ * الصومعة الذكية - كود ESP32 الحقيقي (مع شاشة LCD I2C)
  * --------------------------------------------------
- * يقرأ من حساسات حقيقية ويستنتج رطوبة الحبوب
- * عبر معادلة Modified Henderson (ASAE D245.6)
- * ثم يرسلها إلى الموقع ويعرض الرد على Serial Monitor.
+ * يقرأ من حساسات حقيقية، يستنتج رطوبة الحبوب،
+ * يرسلها للخادم، ويعرض كل شيء على شاشة LCD 20x4.
  *
- * الحساسات:
+ * الحساسات والشاشة:
  *  - DHT22 داخل الصومعة  -> GPIO 4
  *  - DHT22 خارج الصومعة  -> GPIO 5
- *  - MG811 لقياس CO2      -> Analog Out -> GPIO 34 (ADC1_CH6)
+ *  - MG811 لقياس CO2      -> GPIO 34 (ADC)
+ *  - LCD 20x4 I2C         -> SDA=GPIO 21 , SCL=GPIO 22
  *
  * المكتبات المطلوبة (ثبّتها من Library Manager):
- *  - DHT sensor library  (by Adafruit)
+ *  - DHT sensor library      (by Adafruit)
  *  - Adafruit Unified Sensor
- *  - ArduinoJson         (by Benoit Blanchon)
+ *  - LiquidCrystal I2C       (by Frank de Brabander)
+ *  - ArduinoJson             (by Benoit Blanchon)
  *
- * ملاحظة هامة عن MG811:
- *  - يعمل بـ 6V (مدخل VH للسخّان). يمكن استخدام 5V لكن أداؤه يضعف.
- *  - يحتاج تسخين 1-3 دقائق قبل الاستقرار.
- *  - الإشارة تماثلية وعكسية: كلما زاد CO2 انخفضت الفولتية.
- *  - يحتاج معايرة بنقطتين (400ppm في هواء نقي + قيمة معروفة ثانية).
+ * إن كانت شاشتك 16x2 بدلاً من 20x4، عدّل LCD_COLS و LCD_ROWS فقط.
  */
 
 #include <WiFi.h>
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
 #include <DHT.h>
+#include <Wire.h>
+#include <LiquidCrystal_I2C.h>
 #include <math.h>
 
 // ============= إعدادات قابلة للتعديل =============
@@ -34,81 +33,78 @@ const char* WIFI_PASSWORD = "YOUR_WIFI_PASSWORD";
 
 const char* SERVER_URL    = "https://db65208c-145c-495c-aee8-50cbe4bdc1e0-00-zbsms1fibu3z.janeway.replit.dev/api/data";
 
-const unsigned long SEND_INTERVAL_MS = 30000;  // كل 30 ثانية
-const unsigned long WARMUP_MS        = 120000; // تسخين MG811 لمدة دقيقتين
+const unsigned long SEND_INTERVAL_MS = 30000;
+const unsigned long LCD_REFRESH_MS   = 1000;
+const unsigned long WARMUP_MS        = 120000;
 
-// أرقام الأطراف (Pins)
 #define DHT_INSIDE_PIN   4
 #define DHT_OUTSIDE_PIN  5
 #define DHT_TYPE         DHT22
-#define MG811_PIN        34   // ADC1_CH6 (input only)
+#define MG811_PIN        34
 
-// ثوابت معادلة Modified Henderson للقمح (ASAE D245.6)
+// شاشة LCD I2C (العنوان غالباً 0x27 وأحياناً 0x3F)
+#define LCD_ADDR  0x27
+#define LCD_COLS  20
+#define LCD_ROWS  4
+
+// ثوابت Modified Henderson للقمح
 const float HENDERSON_A = 2.3007e-5f;
 const float HENDERSON_B = 2.2857f;
 const float HENDERSON_C = 55.815f;
 const float GRAIN_EMA_ALPHA = 0.05f;
 
-// ----------- معايرة MG811 -----------
-// يجب معايرة هذه القيم لحساسك بالتحديد:
-//   1) ضع الحساس في هواء نقي خارجي ~30 دقيقة، اقرأ الفولتية -> V400
-//   2) ضع الحساس قرب نَفَس إنسان (يحتوي ~40000 ppm) أو
-//      في غرفة مغلقة لساعات -> ستحصل على V عند ppm معروف.
-//   كقيم بدائية تقريبية (Datasheet) عند 6V heater:
-const float MG811_V400  = 0.450f;   // فولتية الخرج عند 400 ppm
-const float MG811_V1000 = 0.350f;   // فولتية الخرج عند 1000 ppm
+// معايرة MG811 (عدّل حسب حساسك بعد المعايرة)
+const float MG811_V400  = 0.450f;
+const float MG811_V1000 = 0.350f;
 
-// ESP32 ADC: 12-bit (0..4095) -> 0..3.3V (مع تخفيف ATTEN_DB_11)
 const float ADC_VREF       = 3.3f;
 const int   ADC_RESOLUTION = 4095;
-const int   ADC_SAMPLES    = 32;     // متوسط 32 عيّنة لتقليل الضوضاء
-
-// تنعيم لقراءات CO2 (الحساس المتذبذب يستفيد من EMA)
-const float CO2_EMA_ALPHA = 0.20f;
+const int   ADC_SAMPLES    = 32;
+const float CO2_EMA_ALPHA  = 0.20f;
 // =================================================
 
 DHT dhtInside(DHT_INSIDE_PIN, DHT_TYPE);
 DHT dhtOutside(DHT_OUTSIDE_PIN, DHT_TYPE);
+LiquidCrystal_I2C lcd(LCD_ADDR, LCD_COLS, LCD_ROWS);
 
-// المتغيرات العامة
+// متغيّرات القراءة
 float g_temperature_inside  = 0;
 float g_humidity_inside     = 0;
-float g_co2                 = 400.0f;   // قيمة بدائية معقولة
+float g_co2                 = 400.0f;
 float g_grain_moisture      = 12.0f;
 float g_temperature_outside = 0;
 float g_humidity_outside    = 0;
 
+// متغيّرات الحالة (لعرضها على LCD)
+char  g_status[16]      = "Waiting";   // آخر تصنيف من الخادم
+int   g_risk_score      = 0;
+char  g_urgency[12]     = "none";
+bool  g_server_ok       = false;
+unsigned long g_last_server_ms = 0;
+
 bool          g_grain_initialized = false;
 bool          g_co2_initialized   = false;
 unsigned long lastSendMs = 0;
+unsigned long lastLcdMs  = 0;
 unsigned long bootMs     = 0;
+int           g_lcd_page = 0;     // للتدوير على 16x2
 
 // -------------------------------------------------
-// خوارزمية MG811: تحويل فولتية -> CO2 ppm
+// MG811: voltage -> ppm
 // -------------------------------------------------
-// منحنى MG811 لوغاريتمي: V يتناقص مع log(ppm).
-// نستخدم نقطتي معايرة ونحسب الميل في الفضاء (V vs log10(ppm)):
-//     V = m * log10(ppm) + b
-//     m = (V1000 - V400) / (log10(1000) - log10(400))
-//     b = V400 - m * log10(400)
-// عكسياً:
-//     log10(ppm) = (V - b) / m
-//     ppm = 10 ^ ((V - b) / m)
 float voltageToCO2(float voltage) {
   float logP1 = log10f(400.0f);
   float logP2 = log10f(1000.0f);
   float m = (MG811_V1000 - MG811_V400) / (logP2 - logP1);
-  if (fabsf(m) < 1e-6f) return -1.0f;   // ميل غير صالح
+  if (fabsf(m) < 1e-6f) return -1.0f;
   float b = MG811_V400 - m * logP1;
   float logPpm = (voltage - b) / m;
   float ppm = powf(10.0f, logPpm);
-  // نطاق منطقي
-  if (ppm < 350.0f)   ppm = 350.0f;
-  if (ppm > 5000.0f)  ppm = 5000.0f;
+  if (ppm < 350.0f)  ppm = 350.0f;
+  if (ppm > 5000.0f) ppm = 5000.0f;
   return ppm;
 }
 
-// قراءة ADC مع متوسّط لتقليل الضوضاء
 float readMG811Voltage() {
   long sum = 0;
   for (int i = 0; i < ADC_SAMPLES; i++) {
@@ -122,18 +118,12 @@ float readMG811Voltage() {
 void readCO2() {
   float v   = readMG811Voltage();
   float ppm = voltageToCO2(v);
-  if (ppm <= 0) {
-    Serial.println("تحذير: قراءة MG811 غير صالحة");
-    return;
-  }
+  if (ppm <= 0) return;
 
-  // خلال فترة التسخين، اقرأ لكن لا تعتمد عليها
   if (millis() - bootMs < WARMUP_MS) {
-    Serial.printf("[تسخين MG811] V=%.3f -> %.0f ppm (تجاهل)\n", v, ppm);
     g_co2 = ppm;
     return;
   }
-
   if (!g_co2_initialized) {
     g_co2 = ppm;
     g_co2_initialized = true;
@@ -143,7 +133,7 @@ void readCO2() {
 }
 
 // -------------------------------------------------
-// خوارزمية رطوبة الحبوب (Modified Henderson EMC)
+// Modified Henderson EMC (grain moisture)
 // -------------------------------------------------
 float computeEMC(float tempC, float rhPercent) {
   if (rhPercent < 1.0f)   rhPercent = 1.0f;
@@ -158,7 +148,6 @@ float computeEMC(float tempC, float rhPercent) {
   float M_db_decimal = powf(numerator / denominator, 1.0f / HENDERSON_B);
   float M_db_percent = M_db_decimal * 100.0f;
   float M_wb_percent = (M_db_percent / (1.0f + M_db_decimal));
-
   if (M_wb_percent < 8.0f)  M_wb_percent = 8.0f;
   if (M_wb_percent > 22.0f) M_wb_percent = 22.0f;
   return M_wb_percent;
@@ -176,8 +165,6 @@ void updateGrainMoisture(float tempC, float rhPercent) {
 }
 
 // -------------------------------------------------
-// قراءة جميع الحساسات
-// -------------------------------------------------
 bool readSensors() {
   float ti = dhtInside.readTemperature();
   float hi = dhtInside.readHumidity();
@@ -190,9 +177,7 @@ bool readSensors() {
 
   float to = dhtOutside.readTemperature();
   float ho = dhtOutside.readHumidity();
-  if (isnan(to) || isnan(ho)) {
-    Serial.println("تحذير: فشل قراءة DHT22 الخارجي - استخدام آخر قيمة");
-  } else {
+  if (!isnan(to) && !isnan(ho)) {
     g_temperature_outside = to;
     g_humidity_outside    = ho;
   }
@@ -223,11 +208,21 @@ void connectWiFi() {
   }
 }
 
+// تحويل تصنيف الخادم إلى اختصار قصير للـ LCD (لا يدعم العربية)
+void setStatusShort(const char* serverStatus) {
+  if (strcmp(serverStatus, "healthy") == 0)         strcpy(g_status, "Healthy");
+  else if (strcmp(serverStatus, "insect_activity") == 0) strcpy(g_status, "Insect Risk");
+  else if (strcmp(serverStatus, "mold") == 0)       strcpy(g_status, "Mold Risk");
+  else                                               strcpy(g_status, "Unknown");
+}
+
 void sendReading() {
   if (WiFi.status() != WL_CONNECTED) {
-    Serial.println("لا يوجد اتصال WiFi، إعادة المحاولة...");
     connectWiFi();
-    if (WiFi.status() != WL_CONNECTED) return;
+    if (WiFi.status() != WL_CONNECTED) {
+      g_server_ok = false;
+      return;
+    }
   }
 
   StaticJsonDocument<384> doc;
@@ -240,15 +235,8 @@ void sendReading() {
 
   String body;
   serializeJson(doc, body);
-
   Serial.println("---------------------------------------");
-  Serial.println("القراءة الحالية:");
-  Serial.printf("  حرارة داخلية : %.1f °C\n", g_temperature_inside);
-  Serial.printf("  رطوبة داخلية : %.1f %%\n", g_humidity_inside);
-  Serial.printf("  CO2 (MG811)  : %.0f ppm\n", g_co2);
-  Serial.printf("  رطوبة الحبوب : %.2f %% (مُستنتجة)\n", g_grain_moisture);
-  Serial.printf("  حرارة خارجية : %.1f °C\n", g_temperature_outside);
-  Serial.printf("  رطوبة خارجية : %.1f %%\n", g_humidity_outside);
+  Serial.println(body);
 
   HTTPClient http;
   http.begin(SERVER_URL);
@@ -264,26 +252,104 @@ void sendReading() {
     DeserializationError err = deserializeJson(respDoc, resp);
     if (!err) {
       const char* status   = respDoc["status"]              | "?";
-      const char* labelAr  = respDoc["status_label_ar"]     | "?";
-      const char* predict  = respDoc["prediction"]          | "?";
-      bool ventilation     = respDoc["ventilation_recommended"] | false;
       const char* urgency  = respDoc["ventilation_urgency"] | "none";
       float risk           = respDoc["risk_score"]          | 0.0f;
 
-      Serial.println(">> رد الخادم:");
-      Serial.printf("   الحالة     : %s (%s)\n", status, labelAr);
-      Serial.printf("   درجة الخطر : %.0f / 100\n", risk);
-      Serial.printf("   التنبؤ     : %s\n", predict);
-      Serial.printf("   التهوية    : %s (%s)\n",
-                    ventilation ? "نعم" : "لا", urgency);
-    } else {
-      Serial.println("تعذّر تحليل رد JSON");
-      Serial.println(resp);
+      setStatusShort(status);
+      strncpy(g_urgency, urgency, sizeof(g_urgency) - 1);
+      g_urgency[sizeof(g_urgency) - 1] = '\0';
+      g_risk_score = (int)(risk + 0.5f);
+
+      g_server_ok = true;
+      g_last_server_ms = millis();
+
+      Serial.printf(">> Status=%s  Risk=%d  Vent=%s\n",
+                    g_status, g_risk_score, g_urgency);
     }
   } else {
+    g_server_ok = false;
     Serial.printf("فشل الإرسال: %s\n", http.errorToString(code).c_str());
   }
   http.end();
+}
+
+// -------------------------------------------------
+// عرض LCD
+// -------------------------------------------------
+// يطبع نصاً إلى آخر العمود مع ملء الفراغات (يمسح بقايا السطر السابق)
+void lcdPrintFixed(int col, int row, const char* text) {
+  lcd.setCursor(col, row);
+  int len = strlen(text);
+  int remaining = LCD_COLS - col - len;
+  lcd.print(text);
+  for (int i = 0; i < remaining; i++) lcd.print(' ');
+}
+
+void renderLCD20x4() {
+  char buf[24];
+
+  // السطر 1: حالة WiFi والخادم
+  bool wifiOk   = (WiFi.status() == WL_CONNECTED);
+  bool serverOk = g_server_ok && (millis() - g_last_server_ms < 90000UL);
+  snprintf(buf, sizeof(buf), "WiFi:%s Net:%s",
+           wifiOk ? "OK " : "NO ",
+           serverOk ? "OK" : "NO");
+  lcdPrintFixed(0, 0, buf);
+
+  // السطر 2: حرارة + رطوبة داخلية
+  snprintf(buf, sizeof(buf), "T:%4.1fC  H:%4.1f%%",
+           g_temperature_inside, g_humidity_inside);
+  lcdPrintFixed(0, 1, buf);
+
+  // السطر 3: CO2 + رطوبة الحبوب
+  snprintf(buf, sizeof(buf), "CO2:%4.0fppm GM:%4.1f%%",
+           g_co2, g_grain_moisture);
+  lcdPrintFixed(0, 2, buf);
+
+  // السطر 4: الحالة + درجة الخطر
+  snprintf(buf, sizeof(buf), "%s R:%d", g_status, g_risk_score);
+  lcdPrintFixed(0, 3, buf);
+}
+
+void renderLCD16x2() {
+  char buf[24];
+  // كل 3 ثوانٍ ينتقل لصفحة جديدة
+  int page = (millis() / 3000) % 4;
+  bool wifiOk   = (WiFi.status() == WL_CONNECTED);
+  bool serverOk = g_server_ok && (millis() - g_last_server_ms < 90000UL);
+
+  switch (page) {
+    case 0:
+      snprintf(buf, sizeof(buf), "WiFi:%s Net:%s",
+               wifiOk ? "OK" : "NO", serverOk ? "OK" : "NO");
+      lcdPrintFixed(0, 0, buf);
+      snprintf(buf, sizeof(buf), "Status: %s", g_status);
+      lcdPrintFixed(0, 1, buf);
+      break;
+    case 1:
+      lcdPrintFixed(0, 0, "Temp / Humidity");
+      snprintf(buf, sizeof(buf), "%4.1fC  %4.1f%%",
+               g_temperature_inside, g_humidity_inside);
+      lcdPrintFixed(0, 1, buf);
+      break;
+    case 2:
+      lcdPrintFixed(0, 0, "CO2 / Grain");
+      snprintf(buf, sizeof(buf), "%4.0fppm %4.1f%%",
+               g_co2, g_grain_moisture);
+      lcdPrintFixed(0, 1, buf);
+      break;
+    case 3:
+      lcdPrintFixed(0, 0, "Risk Score");
+      snprintf(buf, sizeof(buf), "%d / 100  %s",
+               g_risk_score, g_urgency);
+      lcdPrintFixed(0, 1, buf);
+      break;
+  }
+}
+
+void updateLCD() {
+  if (LCD_ROWS >= 4) renderLCD20x4();
+  else               renderLCD16x2();
 }
 
 // -------------------------------------------------
@@ -291,29 +357,45 @@ void setup() {
   Serial.begin(115200);
   delay(500);
   bootMs = millis();
-  Serial.println("\n=== الصومعة الذكية - ESP32 (DHT22 + MG811) ===");
+  Serial.println("\n=== Smart Silo - ESP32 ===");
+
+  Wire.begin(21, 22);
+  lcd.init();
+  lcd.backlight();
+  lcd.clear();
+  lcdPrintFixed(0, 0, "Smart Silo Booting");
+  if (LCD_ROWS >= 4) {
+    lcdPrintFixed(0, 1, "Sensors init...");
+    lcdPrintFixed(0, 2, "MG811 warmup 2min");
+    lcdPrintFixed(0, 3, "Connecting WiFi...");
+  } else {
+    lcdPrintFixed(0, 1, "Init sensors...");
+  }
 
   dhtInside.begin();
   dhtOutside.begin();
 
-  // إعداد ADC للمدى الكامل 0..3.3V
   analogReadResolution(12);
   analogSetPinAttenuation(MG811_PIN, ADC_11db);
 
-  Serial.println("بدء تسخين MG811 (~دقيقتان)...");
   connectWiFi();
-
   delay(2500);
   readSensors();
 }
 
 void loop() {
   unsigned long now = millis();
+
+  if (now - lastLcdMs >= LCD_REFRESH_MS) {
+    lastLcdMs = now;
+    readSensors();         // تحديث القيم لعرض LCD متجدّد
+    updateLCD();
+  }
+
   if (lastSendMs == 0 || now - lastSendMs >= SEND_INTERVAL_MS) {
     lastSendMs = now;
-    if (readSensors()) {
-      sendReading();
-    }
+    sendReading();
   }
-  delay(100);
+
+  delay(50);
 }
