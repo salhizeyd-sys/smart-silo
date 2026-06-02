@@ -1,0 +1,24 @@
+{
+  "name": "@workspace/desktop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Smart Grain Silo — Windows desktop (Electron)",
+  "main": "electron/main.mjs",
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently -k -n api,ui,app -c blue,green,magenta \"pnpm --filter @workspace/api-server run dev\" \"pnpm --filter @workspace/smart-silo run dev\" \"wait-on http://127.0.0.1:3847/api/healthz http://127.0.0.1:5173 && cross-env DESKTOP_DEV_UI=http://127.0.0.1:5173 electron ./electron/main.mjs\"",
+    "start": "node ./scripts/start.mjs",
+    "dist": "electron-builder --config electron-builder.yml",
+    "typecheck": "echo \"desktop: no TypeScript sources\""
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "electron": "^34.2.0"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "cross-env": "^7.0.3",
+    "electron-builder": "^25.1.8",
+    "wait-on": "^8.0.2"
+  }
+}

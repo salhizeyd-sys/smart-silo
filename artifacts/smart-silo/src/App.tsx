@@ -9,8 +9,14 @@ import Ventilation from "@/pages/Ventilation";
 import Alerts from "@/pages/Alerts";
 import ApiDocs from "@/pages/ApiDocs";
 import NotFound from "@/pages/not-found";
+import { useSupabaseRealtime } from "@/hooks/use-supabase-realtime";
 
 const queryClient = new QueryClient();
+
+function RealtimeSync() {
+  useSupabaseRealtime();
+  return null;
+}
 
 function Router() {
   return (
@@ -28,6 +34,7 @@ function Router() {
 function App() {
   return (
     <QueryClientProvider client={queryClient}>
+      <RealtimeSync />
       <TooltipProvider>
         <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, "")}>
           <Layout>

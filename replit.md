@@ -1,5 +1,17 @@
 # Workspace
 
+## Desktop (Windows)
+
+Standalone Electron app with local ML processing and Supabase PostgreSQL.
+
+1. Copy `.env.example` → `.env` and set `DATABASE_URL`, `VITE_SUPABASE_*`, `ESP32_API_KEY`
+2. Run SQL in `supabase/migrations/001_initial.sql` in your Supabase project
+3. `pnpm install` then `pnpm run db:push`
+4. Development: `pnpm run desktop:dev`
+5. Production build: `pnpm run desktop:build` → installer in `artifacts/desktop/release/`
+
+ESP32 posts to `http://<PC_LAN_IP>:3847/api/data` (see `esp32/smart_silo_esp32.ino`).
+
 ## Overview
 
 pnpm workspace monorepo using TypeScript. Each package manages its own dependencies.

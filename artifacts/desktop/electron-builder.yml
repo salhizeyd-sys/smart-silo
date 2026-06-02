@@ -1,0 +1,24 @@
+appId: com.smartgrain.silo
+productName: الصومعة الذكية
+directories:
+  output: release
+files:
+  - electron/**/*
+  - scripts/**/*
+  - package.json
+extraResources:
+  - from: ../api-server/dist
+    to: api-server/dist
+    filter:
+      - "**/*"
+  - from: ../smart-silo/dist/public
+    to: smart-silo/dist/public
+    filter:
+      - "**/*"
+win:
+  target:
+    - nsis
+  icon: null
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true

@@ -15,6 +15,16 @@ import { serializeReading } from "../lib/serialize";
 const router: IRouter = Router();
 
 router.post("/data", async (req, res) => {
+  const expectedKey = process.env.ESP32_API_KEY;
+  if (expectedKey) {
+    const provided =
+      req.header("x-api-key") ?? req.header("authorization")?.replace(/^Bearer\s+/i, "");
+    if (provided !== expectedKey) {
+      res.status(401).json({ error: "Unauthorized" });
+      return;
+    }
+  }
+
   const parsed = IngestReadingBody.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: "Invalid payload", details: parsed.error.issues });

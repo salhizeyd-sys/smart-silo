@@ -1,25 +1,26 @@
-import app from "./app";
-import { logger } from "./lib/logger";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { config as loadEnv } from "dotenv";
 
-const rawPort = process.env["PORT"];
+const repoRoot = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "../../..",
+);
 
-if (!rawPort) {
-  throw new Error(
-    "PORT environment variable is required but was not provided.",
-  );
-}
+loadEnv({ path: path.join(repoRoot, ".env") });
+loadEnv({ path: path.join(repoRoot, ".env.local") });
 
+// استيراد ديناميكي بعد تحميل dotenv
+const { default: app } = await import("./app.js");
+const { logger } = await import("./lib/logger.js");
+
+const rawPort = process.env["PORT"] ?? "3847";
 const port = Number(rawPort);
 
-if (Number.isNaN(port) || port <= 0) {
-  throw new Error(`Invalid PORT value: "${rawPort}"`);
-}
-
-app.listen(port, (err) => {
+app.listen(port, (err: Error | null) => {
   if (err) {
     logger.error({ err }, "Error listening on port");
     process.exit(1);
   }
-
   logger.info({ port }, "Server listening");
 });
